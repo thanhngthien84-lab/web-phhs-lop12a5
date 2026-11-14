@@ -97,3 +97,32 @@ window.teacherRequestAdminKey = async function(options = {}) {
     }
     return teacherAuthPending;
 };
+
+// Refresh server marks on remembered devices; never submit local drafts automatically.
+(function () {
+    let pending=null,lastAttempt=0;
+    async function refresh(force=false) {
+        if(isParentPortalMode()||document.visibilityState==='hidden'||pending)return pending;
+        if(!force&&Date.now()-lastAttempt<5000)return;
+        lastAttempt=Date.now();
+        pending=Promise.resolve().then(()=>loadScoreBookFromGoogle({automatic:true,silent:true,background:true})).finally(()=>{pending=null;});
+        return pending;
+    }
+    function paint() {
+        const button=document.getElementById('save-score-book-button');
+        if(!button)return;
+        let node=document.getElementById('score-sync-status');
+        if(!node){node=document.createElement('p');node.id='score-sync-status';node.setAttribute('role','status');node.className='text-sm font-bold my-3';button.parentElement.after(node);}
+        node.textContent=window.scoreSyncState?.message||'Sổ điểm chưa được đối chiếu với Sheet trong phiên này.';
+    }
+    const render=window.renderLayout;
+    window.renderLayout=function(...args){const value=render.apply(this,args);paint();return value;};
+    window.addEventListener('score-sync-status',paint);
+    window.addEventListener('load',()=>refresh(true));
+    window.addEventListener('focus',()=>refresh());
+    window.addEventListener('online',()=>refresh(true));
+    window.addEventListener('teacher-class-synced',()=>refresh(true));
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refresh();});
+    setInterval(()=>refresh(),60000);
+    window.refreshTeacherSavedScores=()=>refresh(true);
+}());

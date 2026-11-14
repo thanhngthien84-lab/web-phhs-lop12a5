@@ -44,7 +44,7 @@ const fixture={students:[{id:'google-HS01',studentCode:'HS01',name:'Học sinh k
   const page=await createPage();await page.waitForFunction(()=>window.ClassHub?.status().cloud==='migration');
   assert.equal(stageCount,0,'never upload old device data implicitly');
   await page.evaluate(()=>switchTab('tram-dong-hanh'));
-  await page.waitForFunction(()=>state.hubScoreSource?.loaded);assert.equal(await page.evaluate(()=>state.scoreBook.loaded),false,'hub reads grades without loading grade editor');await page.locator('[data-hub="support-edit"]').click();
+  await page.waitForFunction(()=>state.hubScoreSource?.loaded);await page.waitForFunction(()=>state.scoreBook.loaded);assert.equal(await page.evaluate(()=>Object.keys(state.scoreDrafts||{}).length),0,'automatic grade reads create no drafts');await page.locator('[data-hub="support-edit"]').click();
   assert.equal(await page.locator('[name="studentCode"]').inputValue(),'HS01');
   await page.locator('[name="goal"]').fill('Hoàn thành bài tập trong hai tuần');
   await page.locator('[name="reviewDate"]').fill(M.shift(today,7));
