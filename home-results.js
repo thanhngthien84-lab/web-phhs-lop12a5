@@ -112,8 +112,59 @@
         const summary = Object.entries(homeworkLabels).map(([status,label])=>`${label}: ${rows.filter(r=>r.status===status).length}`).join(' · ');
         return `<div class="mt-5 border-t pt-5"><h4 class="font-bold mb-3">Lịch sử BTVN — tất cả các môn</h4>${homeworkStatusNotice()}<p class="text-sm font-bold my-3">${esc(summary)}</p>${rows.length ? rows.map(r=>`<div class="py-3 border-b"><strong class="${homeworkFault(r.status)?'text-orange-700':'text-emerald-700'}">${esc(homeworkDescription(r))}</strong>${r.supplementedAt?`<p class="text-sm text-slate-500">Bổ sung lúc: ${esc(r.supplementedAt)}</p>`:''}</div>`).join('') : '<p class="text-sm text-slate-500 mt-3">Chưa có bản ghi BTVN đã tải cho học sinh này.</p>'}</div>`;
     }
+    function academicInsights(all, selected, today) {
+        const anchor = new Date(2026,9,5), dayNumber = d => Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()) / 86400000;
+        const batch = d => Math.floor((dayNumber(d)-dayNumber(anchor))/14);
+        const currentBatch = batch(today), start = shift(anchor,currentBatch*14), end = shift(start,14);
+        const fmt = d => `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}`;
+        const rows = all.filter(s=>s.day && s.day<=today && Number.isFinite(s.value)).sort((a,b)=>a.day-b.day);
+        const priorityNames = selected.map(c=>subjects[c]);
+        const monitored = rows.filter(s=>priorityNames.includes(s.subject));
+        const current = monitored.filter(s=>s.day>=start && s.day<end);
+        const low = current.filter(s=>s.value<5);
+        const history = new Map();
+        monitored.filter(s=>s.day>=anchor && s.day<start && s.value<5).forEach(s=>{
+            const id=batch(s.day); if(!history.has(id))history.set(id,[]); history.get(id).push(s);
+        });
+        const carry=[];
+        for(const [id, faults] of history) {
+            const pending=[...new Set(faults.map(s=>s.subject))].filter(name=>{
+                const lastLow=faults.filter(s=>s.subject===name).at(-1);
+                const later=rows.filter(s=>s.subject===name && s.day>lastLow.day);
+                return !later.length || later.filter(s=>+s.day===+later.at(-1).day).some(s=>s.value<5);
+            });
+            if(pending.length)carry.push({level:faults.length>=2?3:1,period:`${fmt(shift(anchor,id*14))} – ${fmt(shift(anchor,id*14+13))}`,details:pending.map(name=>{
+                const last=rows.filter(s=>s.subject===name).at(-1);
+                return `${name}: điểm gần nhất ${last.value} (${fmt(last.day)}); tiếp tục theo dõi, chưa có kết quả đạt từ 5 sau bài thấp gần nhất`;
+            })});
+        }
+        const trends=Object.values(subjects).map(name=>{
+            const items=rows.filter(s=>s.subject===name), days=new Map();
+            items.forEach(s=>{const key=+s.day;days.set(key,Math.min(days.has(key)?days.get(key):10,s.value));});
+            const distinct=[...days].map(([day,value])=>({day:new Date(day),value}));
+            const recent=distinct.slice(-4), last=recent.at(-1), three=recent.slice(-3);
+            const strong=three.length===3 && three.every(s=>s.value>=8);
+            const mean=recent.length===4?recent.slice(0,3).reduce((sum,s)=>sum+s.value,0)/3:null;
+            const sharp=mean!==null && mean-last.value>=1.5-1e-9;
+            const declining=three.length===3 && three[0].value>three[1].value && three[1].value>three[2].value && three[0].value-three[2].value>=1;
+            const increasing=three.length===3 && three[0].value<three[1].value && three[1].value<three[2].value;
+            const recovery=recent.length>=2 && recent.at(-2).value<5 && last.value>=5;
+            const concern=sharp||declining, improving=increasing||recovery;
+            const status=concern?'Cần quan tâm':strong?'Duy trì tốt':improving?'Có tín hiệu cải thiện':recent.length<3?'Chưa đủ dữ liệu':'Chưa có xu hướng rõ rệt';
+            const reasons=[];
+            if(sharp)reasons.push(`Bài mới giảm ${(mean-last.value).toFixed(1)} điểm so với trung bình 3 lần kiểm tra trước`);
+            if(declining)reasons.push(`Giảm liên tiếp ${(three[0].value-three[2].value).toFixed(1)} điểm qua 3 lần kiểm tra`);
+            if(strong)reasons.push('3 lần kiểm tra gần nhất đều đạt từ 8 điểm');
+            if(improving)reasons.push(recovery?'Đã có kết quả từ 5 sau bài dưới 5':'Điểm tăng qua 3 lần kiểm tra gần nhất');
+            if(!items.length)reasons.push('Đang chờ kết quả');
+            return {subject:name,status,concern,strong,improving,points:items.slice(-4).map(s=>({value:s.value,date:fmt(s.day),title:s.title||'Bài kiểm tra'})),latestDate:last?fmt(last.day):'',stale:Boolean(last&&last.day<start),details:reasons};
+        });
+        return {period:`${fmt(start)} – ${fmt(shift(end,-1))}`,level:low.length>=2?3:low.length?1:0,count:current.length,subjectCount:new Set(current.map(s=>s.subject)).size,lowCount:low.length,
+            details:low.map(s=>`${s.subject}: ${s.value} điểm · ${fmt(s.day)} · ${s.title||'Bài kiểm tra'}`),carry,trends};
+    }
+
     function model(data, now = new Date()) {
-        const p = periods(now), cp = conductPeriod(data,p), result = {p, conductPeriod:cp, conduct:[], conductProgress:[], academic:[], academicProgress:[], undated:0, unconfigured:[]};
+        const p = periods(now), cp = conductPeriod(data,p), result = {p, conductPeriod:cp, conduct:[], conductProgress:[], academic:[], academicProgress:[], insights:[], undated:0, unconfigured:[]};
         (data.students || []).forEach(student => {
             const selected = priorities(student,data);
             if (prioritySelection(student,data).length !== 4) result.unconfigured.push(student);
@@ -137,34 +188,34 @@
             if (improvements.length) result.conductProgress.push({student,level:0,details:improvements});
             const all = savedScores(student, data);
             result.undated += all.filter(s => !s.day).length;
-            const warnings = [], gains = [];
-            selected.forEach(code => {
-                const name = subjects[code] || code;
-                const rows = all.filter(s => s.subject === name && s.day && s.day < p.end).sort((a,b) => a.day-b.day);
-                const current = rows.filter(s => within(s.day,p.four,p.end));
-                const previous = rows.filter(s => within(s.day,p.oldFour,p.start));
-                const low = current.filter(s => s.value < 5).length;
-                const oldLow = previous.filter(s => s.value < 5).length;
-                if (low) warnings.push({count:low, text:`${name}: ${low} bài < 5 điểm${low !== oldLow ? ` (tuần trước: ${oldLow})` : ''}`});
-                const newRows = rows.filter(s => within(s.day,p.start,p.end));
-                if (oldLow && !low) gains.push(`${name}: thoát vùng cảnh báo (4 tuần không còn bài < 5)`);
-                if (newRows.length && current.length >= 3 && current.every(s => s.value >= 8)) gains.push(`${name}: duy trì từ 8 điểm qua ${current.length} bài trong 4 tuần`);
-                newRows.forEach(s => {
-                    // Same-day tests have no reliable ordering; compare only earlier dates.
-                    const previousTest = rows.filter(r => r.day < s.day).at(-1);
-                    if (previousTest && s.value > previousTest.value) gains.push(`${name}: ${previousTest.value} → ${s.value} điểm · ${s.title || 'Bài kiểm tra mới'}`);
-                });
-            });
-            if (warnings.length) {
-                const total = warnings.reduce((sum, item) => sum + item.count, 0);
-                result.academic.push({student,level:total >= 2 ? 3 : 1,details:[`Tổng ${total} bài dưới 5 điểm trong các môn ưu tiên`, ...warnings.map(x=>x.text)]});
-            }
-            if (gains.length) result.academicProgress.push({student,level:0,details:gains});
+            const info=academicInsights(all,selected,p.today);
+            result.insights.push({student,info});
+            const level=Math.max(info.level,...info.carry.map(c=>c.level));
+            if(level)result.academic.push({student,level,details:[...info.details,...info.carry.flatMap(c=>['Đợt '+c.period,...c.details])]});
+            const gains=info.trends.filter(t=>t.improving).map(t=>t.subject+': '+t.details.join(' · '));
+            if(gains.length)result.academicProgress.push({student,level:0,details:gains});
         });
         result.conduct.sort((a,b)=>b.level-a.level);
         result.academic.sort((a,b)=>b.level-a.level);
         return result;
     }
+function renderAcademicInsights(info) {
+    const esc = value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    if(!info)return '<p>Chưa tải được đánh giá học tập.</p>';
+    const box=(level,title,details)=>`<article class="rounded-2xl border p-4 ${level===-1?'bg-emerald-50 border-emerald-200 text-emerald-800':level===3?'bg-red-50 border-red-200 text-red-800':level?'bg-yellow-50 border-yellow-200 text-yellow-900':'bg-slate-50 border-slate-200 text-slate-700'}"><strong>${esc(title)}</strong><ul class="mt-2 space-y-1 text-sm">${details.map(s=>`<li>${esc(s)}</li>`).join('')}</ul></article>`;
+    const status=info.level===3?'🔴 Cảnh báo đỏ':info.level?'🟡 Nhắc nhở':info.count?'Chưa ghi nhận bài dưới 5 trong đợt':'Đang chờ kết quả mới';
+    return `<div class="grid lg:grid-cols-2 gap-5"><section class="space-y-3"><h3 class="font-black text-xl">Cảnh báo cần quan tâm</h3><p class="text-sm text-slate-500">Đợt ${esc(info.period)} · 4 môn ưu tiên</p>${box(info.level,status,[`Đã có ${info.count} bài ở ${info.subjectCount} môn ưu tiên; ${info.lowCount} bài dưới 5.`,...info.details])}<p class="text-xs text-slate-500">1 bài dưới 5: vàng; từ 2 bài: đỏ. Cập nhật ngay theo ngày kiểm tra trong đợt.</p>${info.carry.map(c=>box(c.level,'Cảnh báo từ đợt '+c.period,c.details)).join('')}</section><section class="space-y-3"><h3 class="font-black text-xl">Xu hướng học tập — tất cả các môn</h3>${info.trends.map(t=>box(t.concern?1:t.strong||t.improving?-1:0,(t.concern?'🟡 ':t.strong?'🌟 ':t.improving?'🌱 ':'')+t.subject+' — '+t.status,[...t.details,t.points.length?t.points.map(p=>`${p.value} (${p.date})`).join(' → '):'Chưa có điểm',t.stale?'Chưa có kết quả mới trong đợt hiện tại':''].filter(Boolean))).join('')}<p class="text-xs text-slate-500">Xu hướng so với chính học sinh, qua các lần kiểm tra gần nhất. Nếu nhiều bài cùng ngày, dùng điểm thấp nhất của ngày để tránh suy đoán thứ tự. Độ khó các bài có thể khác nhau.</p></section></div>`;
+}
+
+    let trendGroup='concern',trendSubject='',trendQuery='';
+    window.setTrendFilter=function(kind,value){if(kind==='group')trendGroup=value;if(kind==='subject')trendSubject=value;if(kind==='query')trendQuery=value;const host=document.getElementById('teacher-insights');if(host)host.outerHTML=renderTeacherInsights(model(state));};
+    function renderTeacherInsights(r){
+        const groups=[['concern','🟡 Cần quan tâm'],['improving','🌱 Cải thiện'],['strong','🌟 Duy trì tốt'],['all','Tất cả']];
+        const matches=(row,g)=>row.info.trends.filter(t=>(!trendSubject||t.subject===trendSubject)&&(g==='all'||t[g]));
+        const filtered=r.insights.filter(row=>row.student.name.toLocaleLowerCase('vi').includes(trendQuery.toLocaleLowerCase('vi'))&&matches(row,trendGroup).length);
+        return '<section id="teacher-insights" class="bg-white border rounded-3xl p-5 space-y-4"><h2 class="text-xl font-black">Kết quả học tập của lớp</h2><h3 class="font-bold">Cảnh báo 4 môn ưu tiên</h3><div class="grid md:grid-cols-2 gap-3">'+cards(r.academic,'Chưa có cảnh báo từ dữ liệu đã lưu.')+'</div><h3 class="font-bold pt-4">Xu hướng tất cả các môn</h3><div class="flex flex-wrap gap-3">'+groups.map(([g,label])=>'<button class="rounded-xl border p-3 '+(g===trendGroup?'bg-indigo-100':'')+'" onclick="setTrendFilter(\'group\',\''+g+'\')">'+label+' · '+r.insights.filter(row=>matches(row,g).length).length+' HS</button>').join('')+'</div><div class="flex flex-wrap gap-3"><select aria-label="Lọc môn xu hướng" class="border rounded-xl p-3" onchange="setTrendFilter(\'subject\',this.value)"><option value="">Tất cả các môn</option>'+Object.values(subjects).map(n=>'<option '+(n===trendSubject?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select><input aria-label="Tìm học sinh theo xu hướng" placeholder="Tìm học sinh" class="border rounded-xl p-3" value="'+esc(trendQuery)+'" onchange="setTrendFilter(\'query\',this.value)"></div><p class="text-sm text-slate-500">'+filtered.length+' học sinh · '+filtered.reduce((n,row)=>n+matches(row,trendGroup).length,0)+' môn phù hợp. Một em có thể thuộc nhiều nhóm.</p>'+filtered.map(row=>'<details class="border rounded-2xl p-4"><summary class="cursor-pointer"><strong>'+esc(row.student.name)+'</strong><span class="block text-sm mt-2">'+matches(row,trendGroup).map(t=>esc(t.subject+': '+t.status+' · '+t.points.map(p=>p.value).join(' → ')+' · '+(t.latestDate||'Chưa có điểm')+(t.stale?' · Chưa có kết quả mới trong đợt':''))).join('<br>')+'</span></summary><div class="mt-4">'+renderAcademicInsights(row.info)+'</div><button class="mt-3 text-indigo-700 font-bold" onclick="openHomeStudent('+toInlineJsValue(row.student.id)+')">Xem chi tiết điểm</button></details>').join('')+(filtered.length?'':'<p>Chưa có học sinh phù hợp với bộ lọc.</p>')+'</section>';
+    }
+
     function cards(rows, empty) {
         if (!rows.length) return `<p class="p-6 text-sm text-slate-500 text-center border border-dashed border-slate-200 rounded-2xl">${esc(empty)}</p>`;
         return rows.map(row => `<button type="button" onclick="openHomeStudent(${toInlineJsValue(row.student.id)})" class="w-full text-left p-4 rounded-2xl border ${colors[row.level]} hover:shadow-md focus:ring-2 focus:ring-indigo-400 transition-all"><span class="flex items-center justify-between gap-3"><strong>${esc(row.student.name)}</strong><span class="text-xs font-bold">${row.level ? levelNames[row.level] : 'Tiến bộ'} ↗</span></span><span class="block text-xs opacity-70 mt-1">${esc(row.student.group || 'Chưa phân tổ')}</span><span class="block mt-3 text-sm leading-6">${[...new Set(row.details)].map(esc).join('<br>')}</span></button>`).join('');
@@ -177,11 +228,11 @@
     }
     window.renderViewTongQuan = function () {
         const r = model(state), configured = (state.students || []).length - r.unconfigured.length, fmt = d => d.toLocaleDateString('vi-VN');
-        return `<div class="max-w-7xl mx-auto space-y-6 pb-12 animate-fade-in"><header class="rounded-3xl bg-white border border-slate-200 p-5 md:p-7"><div class="flex flex-wrap justify-between items-center gap-4"><div><h1 class="text-2xl font-black text-slate-800">Tổng quan kết quả của lớp</h1><p class="text-sm text-slate-500 mt-2">Kỳ báo cáo học tập — tuần trước: ${fmt(r.p.start)} – ${fmt(shift(r.p.end,-1))}</p></div><div class="flex gap-2 flex-wrap"><select aria-label="Năm học" onchange="state.academicYear=this.value;saveData();renderLayout()" class="p-3 rounded-xl border font-bold">${['2025 - 2026','2026 - 2027','2027 - 2028'].map(y=>`<option ${y===(state.academicYear||'2026 - 2027')?'selected':''}>${y}</option>`).join('')}</select><select aria-label="Học kỳ thiết lập môn ưu tiên" onchange="state.homeSemester=this.value;saveData();renderLayout()" class="p-3 rounded-xl border font-bold"><option value="HK1" ${state.homeSemester!=='HK2'?'selected':''}>Học kỳ I</option><option value="HK2" ${state.homeSemester==='HK2'?'selected':''}>Học kỳ II</option></select></div></div></header>
+        return `<div class="max-w-7xl mx-auto space-y-6 pb-12 animate-fade-in"><header class="rounded-3xl bg-white border border-slate-200 p-5 md:p-7"><div class="flex flex-wrap justify-between items-center gap-4"><div><h1 class="text-2xl font-black text-slate-800">Tổng quan kết quả của lớp</h1><p class="text-sm text-slate-500 mt-2">Đợt học tập 14 ngày: ${esc(r.insights[0]?.info.period || academicInsights([],[],r.p.today).period)}</p></div><div class="flex gap-2 flex-wrap"><select aria-label="Năm học" onchange="state.academicYear=this.value;saveData();renderLayout()" class="p-3 rounded-xl border font-bold">${['2025 - 2026','2026 - 2027','2027 - 2028'].map(y=>`<option ${y===(state.academicYear||'2026 - 2027')?'selected':''}>${y}</option>`).join('')}</select><select aria-label="Học kỳ thiết lập môn ưu tiên" onchange="state.homeSemester=this.value;saveData();renderLayout()" class="p-3 rounded-xl border font-bold"><option value="HK1" ${state.homeSemester!=='HK2'?'selected':''}>Học kỳ I</option><option value="HK2" ${state.homeSemester==='HK2'?'selected':''}>Học kỳ II</option></select></div></div></header>
         ${homeworkStatusNotice()}${section('Kết quả rèn luyện','🧭',r.conduct,r.conductProgress,`${r.conductPeriod.label}${r.conductPeriod.mode==='all' ? '' : ': '+fmt(r.conductPeriod.start)+' – '+fmt(shift(r.conductPeriod.end,-1))}. Ghi nhận giáo viên và BTVN tất cả các môn. Mỗi bài chưa làm/làm chưa đủ tính 1 lần; đã bổ sung vẫn giữ lỗi ban đầu và ghi nhận khắc phục theo ngày bổ sung. 1 lần nhắc nhở, 2 lần cảnh báo, từ 3 lần báo động.`, 'Chưa ghi nhận lỗi rèn luyện trong khoảng thời gian đã chọn.', 'Chưa có ghi nhận tiến bộ trong khoảng thời gian đã chọn.')}
         <div class="bg-indigo-50 border border-indigo-100 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3"><div><strong class="text-indigo-900">4 môn theo dõi của từng học sinh · ${esc(state.homeSemester||'HK1')}</strong><p class="text-sm text-indigo-700 mt-1">Toán, Văn bắt buộc + 2 môn chọn riêng. ${configured}/${(state.students||[]).length} học sinh đã đủ 4 môn.</p></div><button onclick="openHomePriorities()" class="px-4 py-3 rounded-xl bg-indigo-600 text-white font-bold">Chọn môn theo học sinh</button></div>
         ${r.unconfigured.length?`<div class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800"><strong>${r.unconfigured.length} học sinh cần bổ sung lựa chọn để đủ 4 môn:</strong> ${r.unconfigured.map(s=>esc(s.name)).join(', ')}. Toán và Văn vẫn luôn được theo dõi.</div>`:''}
-        ${section('Kết quả học tập','📚',r.academic,r.academicProgress,`Theo dõi Toán, Văn và 2 môn chọn riêng. Cộng số bài dưới 5 điểm của cả 4 môn ưu tiên trong 4 tuần: ${fmt(r.p.four)} – ${fmt(shift(r.p.end,-1))}. 1 bài dưới 5: Nhắc nhở vàng · từ 2 bài dưới 5: Báo động đỏ (kể cả khác môn). Tiến bộ xét thay đổi của tuần vừa qua.`,'Chưa có cảnh báo từ điểm đã lưu trong khoảng xét.')}
+        ${renderTeacherInsights(r)}
         ${r.undated?`<p class="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-4">Có ${r.undated} bản ghi thiếu ngày hợp lệ, chưa được tính vào báo cáo tuần. Hãy bổ sung ngày trong dữ liệu nguồn.</p>`:''}<p class="text-xs text-slate-500">Bấm vào học sinh để xem hồ sơ tra cứu PHHS. Báo cáo dùng dữ liệu đã lưu trên máy; có thể tải điểm mới nhất trong Kết quả học tập.</p></div>`;
     };
     window.openHomePriorities = function () {
