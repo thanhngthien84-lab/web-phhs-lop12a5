@@ -143,11 +143,11 @@
                 const rows = all.filter(s => s.subject === name && s.day && s.day < p.end).sort((a,b) => a.day-b.day);
                 const current = rows.filter(s => within(s.day,p.four,p.end));
                 const previous = rows.filter(s => within(s.day,p.oldFour,p.start));
-                const low = current.filter(s => s.value <= 5).length;
-                const oldLow = previous.filter(s => s.value <= 5).length;
-                if (low) warnings.push({level:Math.min(3,low), text:`${name}: ${low} bài ≤ 5 điểm${low !== oldLow ? ` (tuần trước: ${oldLow})` : ''}`});
+                const low = current.filter(s => s.value < 5).length;
+                const oldLow = previous.filter(s => s.value < 5).length;
+                if (low) warnings.push({count:low, text:`${name}: ${low} bài < 5 điểm${low !== oldLow ? ` (tuần trước: ${oldLow})` : ''}`});
                 const newRows = rows.filter(s => within(s.day,p.start,p.end));
-                if (oldLow && !low) gains.push(`${name}: thoát vùng cảnh báo (4 tuần không còn bài ≤ 5)`);
+                if (oldLow && !low) gains.push(`${name}: thoát vùng cảnh báo (4 tuần không còn bài < 5)`);
                 if (newRows.length && current.length >= 3 && current.every(s => s.value >= 8)) gains.push(`${name}: duy trì từ 8 điểm qua ${current.length} bài trong 4 tuần`);
                 newRows.forEach(s => {
                     // Same-day tests have no reliable ordering; compare only earlier dates.
@@ -155,7 +155,10 @@
                     if (previousTest && s.value > previousTest.value) gains.push(`${name}: ${previousTest.value} → ${s.value} điểm · ${s.title || 'Bài kiểm tra mới'}`);
                 });
             });
-            if (warnings.length) result.academic.push({student,level:Math.max(...warnings.map(x=>x.level)),details:warnings.map(x=>levelNames[x.level]+' — '+x.text)});
+            if (warnings.length) {
+                const total = warnings.reduce((sum, item) => sum + item.count, 0);
+                result.academic.push({student,level:total >= 2 ? 3 : 1,details:[`Tổng ${total} bài dưới 5 điểm trong các môn ưu tiên`, ...warnings.map(x=>x.text)]});
+            }
             if (gains.length) result.academicProgress.push({student,level:0,details:gains});
         });
         result.conduct.sort((a,b)=>b.level-a.level);
@@ -178,7 +181,7 @@
         ${homeworkStatusNotice()}${section('Kết quả rèn luyện','🧭',r.conduct,r.conductProgress,`${r.conductPeriod.label}${r.conductPeriod.mode==='all' ? '' : ': '+fmt(r.conductPeriod.start)+' – '+fmt(shift(r.conductPeriod.end,-1))}. Ghi nhận giáo viên và BTVN tất cả các môn. Mỗi bài chưa làm/làm chưa đủ tính 1 lần; đã bổ sung vẫn giữ lỗi ban đầu và ghi nhận khắc phục theo ngày bổ sung. 1 lần nhắc nhở, 2 lần cảnh báo, từ 3 lần báo động.`, 'Chưa ghi nhận lỗi rèn luyện trong khoảng thời gian đã chọn.', 'Chưa có ghi nhận tiến bộ trong khoảng thời gian đã chọn.')}
         <div class="bg-indigo-50 border border-indigo-100 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3"><div><strong class="text-indigo-900">4 môn theo dõi của từng học sinh · ${esc(state.homeSemester||'HK1')}</strong><p class="text-sm text-indigo-700 mt-1">Toán, Văn bắt buộc + 2 môn chọn riêng. ${configured}/${(state.students||[]).length} học sinh đã đủ 4 môn.</p></div><button onclick="openHomePriorities()" class="px-4 py-3 rounded-xl bg-indigo-600 text-white font-bold">Chọn môn theo học sinh</button></div>
         ${r.unconfigured.length?`<div class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800"><strong>${r.unconfigured.length} học sinh cần bổ sung lựa chọn để đủ 4 môn:</strong> ${r.unconfigured.map(s=>esc(s.name)).join(', ')}. Toán và Văn vẫn luôn được theo dõi.</div>`:''}
-        ${section('Kết quả học tập','📚',r.academic,r.academicProgress,`Theo dõi Toán, Văn và 2 môn chọn riêng. Cảnh báo theo từng môn trong 4 tuần: ${fmt(r.p.four)} – ${fmt(shift(r.p.end,-1))}. 1 bài ≤ 5: Nhắc nhở · 2 bài: Cảnh báo · từ 3 bài: Báo động. Tiến bộ xét thay đổi của tuần vừa qua.`,'Chưa có cảnh báo từ điểm đã lưu trong khoảng xét.')}
+        ${section('Kết quả học tập','📚',r.academic,r.academicProgress,`Theo dõi Toán, Văn và 2 môn chọn riêng. Cộng số bài dưới 5 điểm của cả 4 môn ưu tiên trong 4 tuần: ${fmt(r.p.four)} – ${fmt(shift(r.p.end,-1))}. 1 bài dưới 5: Nhắc nhở vàng · từ 2 bài dưới 5: Báo động đỏ (kể cả khác môn). Tiến bộ xét thay đổi của tuần vừa qua.`,'Chưa có cảnh báo từ điểm đã lưu trong khoảng xét.')}
         ${r.undated?`<p class="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-4">Có ${r.undated} bản ghi thiếu ngày hợp lệ, chưa được tính vào báo cáo tuần. Hãy bổ sung ngày trong dữ liệu nguồn.</p>`:''}<p class="text-xs text-slate-500">Bấm vào học sinh để xem hồ sơ tra cứu PHHS. Báo cáo dùng dữ liệu đã lưu trên máy; có thể tải điểm mới nhất trong Kết quả học tập.</p></div>`;
     };
     window.openHomePriorities = function () {
