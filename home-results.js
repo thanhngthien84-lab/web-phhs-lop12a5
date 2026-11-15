@@ -117,7 +117,15 @@
         const batch = d => Math.floor((dayNumber(d)-dayNumber(anchor))/14);
         const currentBatch = batch(today), start = shift(anchor,currentBatch*14), end = shift(start,14);
         const fmt = d => `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}`;
-        const rows = all.filter(s=>s.day && s.day<=today && Number.isFinite(s.value)).sort((a,b)=>a.day-b.day);
+        const normalized = all.map(s=>{
+            // Only an explicitly labelled scale is converted; never infer from the mark.
+            const match=String(s.title||'').match(/thang\s*(?:điểm\s*)?(\d+(?:[.,]\d+)?)\s*(?:điểm|đ)/iu);
+            const scale=match?Number(match[1].replace(',','.')):10;
+            if(!Number.isFinite(scale)||scale<=0||!Number.isFinite(s.value)||s.value<0||s.value>scale)return null;
+            return {...s,rawValue:s.value,scale,value:s.value*10/scale};
+        }).filter(Boolean);
+        const mark=s=>s.scale!==10?`${s.rawValue}/${s.scale} (quy đổi ${Number(s.value.toFixed(3))}/10)`:String(s.value);
+        const rows = normalized.filter(s=>s.day && s.day<=today && Number.isFinite(s.value)).sort((a,b)=>a.day-b.day);
         const priorityNames = selected.map(c=>subjects[c]);
         const monitored = rows.filter(s=>priorityNames.includes(s.subject));
         const current = monitored.filter(s=>s.day>=start && s.day<end);
@@ -135,7 +143,7 @@
             });
             if(pending.length)carry.push({level:faults.length>=2?3:1,period:`${fmt(shift(anchor,id*14))} – ${fmt(shift(anchor,id*14+13))}`,details:pending.map(name=>{
                 const last=rows.filter(s=>s.subject===name).at(-1);
-                return `${name}: điểm gần nhất ${last.value} (${fmt(last.day)}); tiếp tục theo dõi, chưa có kết quả đạt từ 5 sau bài thấp gần nhất`;
+                return `${name}: điểm gần nhất ${mark(last)} (${fmt(last.day)}); tiếp tục theo dõi, chưa có kết quả đạt từ 5 sau bài thấp gần nhất`;
             })});
         }
         const trends=Object.values(subjects).map(name=>{
@@ -157,10 +165,10 @@
             if(strong)reasons.push('3 lần kiểm tra gần nhất đều đạt từ 8 điểm');
             if(improving)reasons.push(recovery?'Đã có kết quả từ 5 sau bài dưới 5':'Điểm tăng qua 3 lần kiểm tra gần nhất');
             if(!items.length)reasons.push('Đang chờ kết quả');
-            return {subject:name,status,concern,strong,improving,points:items.slice(-4).map(s=>({value:s.value,date:fmt(s.day),title:s.title||'Bài kiểm tra'})),latestDate:last?fmt(last.day):'',stale:Boolean(last&&last.day<start),details:reasons};
+            return {subject:name,status,concern,strong,improving,points:items.slice(-4).map(s=>({value:s.value,rawValue:s.rawValue,scale:s.scale,date:fmt(s.day),title:s.title||'Bài kiểm tra'})),latestDate:last?fmt(last.day):'',stale:Boolean(last&&last.day<start),details:reasons};
         });
         return {period:`${fmt(start)} – ${fmt(shift(end,-1))}`,level:low.length>=2?3:low.length?1:0,count:current.length,subjectCount:new Set(current.map(s=>s.subject)).size,lowCount:low.length,
-            details:low.map(s=>`${s.subject}: ${s.value} điểm · ${fmt(s.day)} · ${s.title||'Bài kiểm tra'}`),carry,trends};
+            details:low.map(s=>`${s.subject}: ${mark(s)} điểm · ${fmt(s.day)} · ${s.title||'Bài kiểm tra'}`),carry,trends};
     }
 
     function model(data, now = new Date()) {
@@ -204,7 +212,7 @@ function renderAcademicInsights(info) {
     if(!info)return '<p>Chưa tải được đánh giá học tập.</p>';
     const box=(level,title,details)=>`<article class="rounded-2xl border p-4 ${level===-1?'bg-emerald-50 border-emerald-200 text-emerald-800':level===3?'bg-red-50 border-red-200 text-red-800':level?'bg-yellow-50 border-yellow-200 text-yellow-900':'bg-slate-50 border-slate-200 text-slate-700'}"><strong>${esc(title)}</strong><ul class="mt-2 space-y-1 text-sm">${details.map(s=>`<li>${esc(s)}</li>`).join('')}</ul></article>`;
     const status=info.level===3?'🔴 Cảnh báo đỏ':info.level?'🟡 Nhắc nhở':info.count?'Chưa ghi nhận bài dưới 5 trong đợt':'Đang chờ kết quả mới';
-    return `<div class="grid lg:grid-cols-2 gap-5"><section class="space-y-3"><h3 class="font-black text-xl">Cảnh báo cần quan tâm</h3><p class="text-sm text-slate-500">Đợt ${esc(info.period)} · 4 môn ưu tiên</p>${box(info.level,status,[`Đã có ${info.count} bài ở ${info.subjectCount} môn ưu tiên; ${info.lowCount} bài dưới 5.`,...info.details])}<p class="text-xs text-slate-500">1 bài dưới 5: vàng; từ 2 bài: đỏ. Cập nhật ngay theo ngày kiểm tra trong đợt.</p>${info.carry.map(c=>box(c.level,'Cảnh báo từ đợt '+c.period,c.details)).join('')}</section><section class="space-y-3"><h3 class="font-black text-xl">Xu hướng học tập — tất cả các môn</h3>${info.trends.map(t=>box(t.concern?1:t.strong||t.improving?-1:0,(t.concern?'🟡 ':t.strong?'🌟 ':t.improving?'🌱 ':'')+t.subject+' — '+t.status,[...t.details,t.points.length?t.points.map(p=>`${p.value} (${p.date})`).join(' → '):'Chưa có điểm',t.stale?'Chưa có kết quả mới trong đợt hiện tại':''].filter(Boolean))).join('')}<p class="text-xs text-slate-500">Xu hướng so với chính học sinh, qua các lần kiểm tra gần nhất. Nếu nhiều bài cùng ngày, dùng điểm thấp nhất của ngày để tránh suy đoán thứ tự. Độ khó các bài có thể khác nhau.</p></section></div>`;
+    return `<div class="grid lg:grid-cols-2 gap-5"><section class="space-y-3"><h3 class="font-black text-xl">Cảnh báo cần quan tâm</h3><p class="text-sm text-slate-500">Đợt ${esc(info.period)} · 4 môn ưu tiên</p>${box(info.level,status,[`Đã có ${info.count} bài ở ${info.subjectCount} môn ưu tiên; ${info.lowCount} bài dưới 5.`,...info.details])}<p class="text-xs text-slate-500">1 bài dưới 5: vàng; từ 2 bài: đỏ. Cập nhật ngay theo ngày kiểm tra trong đợt.</p>${info.carry.map(c=>box(c.level,'Cảnh báo từ đợt '+c.period,c.details)).join('')}</section><section class="space-y-3"><h3 class="font-black text-xl">Xu hướng học tập — tất cả các môn</h3>${info.trends.map(t=>box(t.concern?1:t.strong||t.improving?-1:0,(t.concern?'🟡 ':t.strong?'🌟 ':t.improving?'🌱 ':'')+t.subject+' — '+t.status,[...t.details,t.points.length?t.points.map(p=>`${p.scale && p.scale!==10 ? p.rawValue+'/'+p.scale+' → '+Number(p.value.toFixed(3))+'/10' : p.value} (${p.date})`).join(' → '):'Chưa có điểm',t.stale?'Chưa có kết quả mới trong đợt hiện tại':''].filter(Boolean))).join('')}<p class="text-xs text-slate-500">Xu hướng so với chính học sinh, qua các lần kiểm tra gần nhất. Nếu nhiều bài cùng ngày, dùng điểm thấp nhất của ngày để tránh suy đoán thứ tự. Bài ghi rõ thang điểm riêng được quy về thang 10 để đánh giá; điểm gốc vẫn giữ nguyên. Độ khó các bài có thể khác nhau.</p></section></div>`;
 }
 
     let trendGroup='concern',trendSubject='',trendQuery='';
@@ -282,5 +290,6 @@ function renderAcademicInsights(info) {
         if(main) main.insertAdjacentHTML('beforeend',`<section class="bg-white rounded-3xl border p-5"><h3 class="font-black text-xl mb-4">Kết quả rèn luyện</h3>${(student.history||[]).length?(student.history||[]).slice().reverse().map(h=>`<div class="py-3 border-b"><strong>${esc(h.reason)}</strong><p class="text-sm text-slate-500">${esc(h.date)} · ${esc(h.points)} điểm</p></div>`).join(''):'Chưa có ghi nhận.'}${homeworkProfile(student)}</section>`);
     };
     window.openHomeStudent = function (id) { showParentView(id); };
+    window.getAcademicSubjectTrend = function(id, subject) { const student=state.students.find(s=>s.id===id); return student ? academicInsights(savedScores(student),priorities(student),periods(new Date()).today).trends.find(t=>t.subject===subject) : null; };
     window.homeResultsModel = model;
 }());

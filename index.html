@@ -6281,17 +6281,7 @@ window.performDirectLookup = function() {
           const avg = rows.length ? (rows.reduce((a,x)=>a+x.score,0)/rows.length).toFixed(2) : "--";
           const max = rows.length ? Math.max(...rows.map(x=>x.score)).toFixed(1) : "--";
           const min = rows.length ? Math.min(...rows.map(x=>x.score)).toFixed(1) : "--";
-          const trend = (() => {
-            if (rows.length < 2) return "--";
-            // Hệ số góc của đường hồi quy tuyến tính (linear trendline), theo đơn vị điểm/bài kiểm tra.
-            const meanIndex = (rows.length - 1) / 2;
-            const meanScore = rows.reduce((sum, row) => sum + Number(row.score), 0) / rows.length;
-            const denominator = rows.reduce((sum, _, index) => sum + Math.pow(index - meanIndex, 2), 0);
-            const slope = denominator ? rows.reduce((sum, row, index) => sum + (index - meanIndex) * (Number(row.score) - meanScore), 0) / denominator : 0;
-            if (slope > 0.01) return "Cải thiện";
-            if (slope < -0.01) return "Cần cố gắng";
-            return "Ổn định";
-          })();
+          const trend = window.getAcademicSubjectTrend?.(studentId,subject)?.status || 'Chưa đủ dữ liệu';
           const cardStyles = ["bg-blue-50 text-blue-600","bg-emerald-50 text-emerald-700","bg-rose-50 text-rose-600","bg-amber-50 text-amber-700","bg-indigo-50 text-indigo-700"];
           const cards = [["📊 Điểm trung bình",avg],["🏆 Điểm cao nhất",max],["📉 Điểm thấp nhất",min],["📝 Tổng số bài",rows.length],["📈 Xu hướng học tập",trend]].map((x,i) => `<div class="${escapeHtmlText(cardStyles[i])} rounded-2xl p-4"><div class="text-xs font-bold opacity-70">${escapeHtmlText(x[0])}</div><div class="text-2xl font-black mt-1">${escapeHtmlText(x[1])}</div></div>`).join("");
           const chart = rows.length ? (() => {
@@ -8671,7 +8661,7 @@ window.deleteHistoryRecord = function(studentId,historyId) {
     saveData();renderLayout();openStudentHistoryModal(studentId);showToast('Đã hoàn tác và giữ lịch sử đối chiếu.','success');
 };
     </script>
-<script src="home-results.js?v=academic-insights-20261114"></script>
+<script src="home-results.js?v=academic-scale-20261114"></script>
 <script src="class-hub-model.js?v=shared-scores-20261019"></script>
 <script src="class-hub-rules-ui.js?v=20261018-protect1"></script>
 <script src="class-hub.js?v=20261018-protect1"></script>
