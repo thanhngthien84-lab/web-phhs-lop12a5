@@ -129,23 +129,12 @@
         const priorityNames = selected.map(c=>subjects[c]);
         const monitored = rows.filter(s=>priorityNames.includes(s.subject));
         const current = monitored.filter(s=>s.day>=start && s.day<end);
-        const low = current.filter(s=>s.value<5);
+        // Resolve only with a strictly later test day. A mixed day cannot confirm recovery.
+        const low = monitored.filter(s=>s.value<5 && !monitored.some(pass=>pass.subject===s.subject && pass.day>s.day && pass.value>=5 && !monitored.some(other=>other.subject===pass.subject && +other.day===+pass.day && other.value<5)));
         const history = new Map();
-        monitored.filter(s=>s.day>=anchor && s.day<start && s.value<5).forEach(s=>{
-            const id=batch(s.day); if(!history.has(id))history.set(id,[]); history.get(id).push(s);
-        });
-        const carry=[];
-        for(const [id, faults] of history) {
-            const pending=[...new Set(faults.map(s=>s.subject))].filter(name=>{
-                const lastLow=faults.filter(s=>s.subject===name).at(-1);
-                const later=rows.filter(s=>s.subject===name && s.day>lastLow.day);
-                return !later.length || later.filter(s=>+s.day===+later.at(-1).day).some(s=>s.value<5);
-            });
-            if(pending.length)carry.push({level:faults.length>=2?3:1,period:`${fmt(shift(anchor,id*14))} – ${fmt(shift(anchor,id*14+13))}`,details:pending.map(name=>{
-                const last=rows.filter(s=>s.subject===name).at(-1);
-                return `${name}: điểm gần nhất ${mark(last)} (${fmt(last.day)}); tiếp tục theo dõi, chưa có kết quả đạt từ 5 sau bài thấp gần nhất`;
-            })});
-        }
+        low.filter(s=>s.day<start).forEach(s=>{const id=batch(s.day);if(!history.has(id))history.set(id,[]);history.get(id).push(s);});
+        const describe=s=>`${s.subject}: ${mark(s)} điểm · ${fmt(s.day)} · ${s.title||'Bài kiểm tra'}`;
+        const carry=[...history].map(([id,faults])=>({level:faults.length>=2?3:1,period:`${fmt(shift(anchor,id*14))} – ${fmt(shift(anchor,id*14+13))}`,details:faults.map(describe)}));
         const trends=Object.values(subjects).map(name=>{
             const items=rows.filter(s=>s.subject===name), days=new Map();
             items.forEach(s=>{const key=+s.day;days.set(key,Math.min(days.has(key)?days.get(key):10,s.value));});
@@ -167,8 +156,8 @@
             if(!items.length)reasons.push('Đang chờ kết quả');
             return {subject:name,status,concern,strong,improving,points:items.slice(-4).map(s=>({value:s.value,rawValue:s.rawValue,scale:s.scale,date:fmt(s.day),title:s.title||'Bài kiểm tra'})),latestDate:last?fmt(last.day):'',stale:Boolean(last&&last.day<start),details:reasons};
         });
-        return {period:`${fmt(start)} – ${fmt(shift(end,-1))}`,level:low.length>=2?3:low.length?1:0,count:current.length,subjectCount:new Set(current.map(s=>s.subject)).size,lowCount:low.length,
-            details:low.map(s=>`${s.subject}: ${mark(s)} điểm · ${fmt(s.day)} · ${s.title||'Bài kiểm tra'}`),carry,trends};
+        return {period:`${fmt(start)} – ${fmt(shift(end,-1))}`,level:low.length>=2?3:low.length?1:0,hasData:monitored.length>0,count:current.length,subjectCount:new Set(current.map(s=>s.subject)).size,lowCount:low.length,
+            details:low.filter(s=>s.day>=start).map(describe),carry,trends};
     }
 
     function model(data, now = new Date()) {
@@ -211,8 +200,8 @@ function renderAcademicInsights(info) {
     const esc = value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     if(!info)return '<p>Chưa tải được đánh giá học tập.</p>';
     const box=(level,title,details)=>`<article class="rounded-2xl border p-4 ${level===-1?'bg-emerald-50 border-emerald-200 text-emerald-800':level===3?'bg-red-50 border-red-200 text-red-800':level?'bg-yellow-50 border-yellow-200 text-yellow-900':'bg-slate-50 border-slate-200 text-slate-700'}"><strong>${esc(title)}</strong><ul class="mt-2 space-y-1 text-sm">${details.map(s=>`<li>${esc(s)}</li>`).join('')}</ul></article>`;
-    const status=info.level===3?'🔴 Cảnh báo đỏ':info.level?'🟡 Nhắc nhở':info.count?'Chưa ghi nhận bài dưới 5 trong đợt':'Đang chờ kết quả mới';
-    return `<div class="grid lg:grid-cols-2 gap-5"><section class="space-y-3"><h3 class="font-black text-xl">Cảnh báo cần quan tâm</h3><p class="text-sm text-slate-500">Đợt ${esc(info.period)} · 4 môn ưu tiên</p>${box(info.level,status,[`Đã có ${info.count} bài ở ${info.subjectCount} môn ưu tiên; ${info.lowCount} bài dưới 5.`,...info.details])}<p class="text-xs text-slate-500">1 bài dưới 5: vàng; từ 2 bài: đỏ. Cập nhật ngay theo ngày kiểm tra trong đợt.</p>${info.carry.map(c=>box(c.level,'Cảnh báo từ đợt '+c.period,c.details)).join('')}</section><section class="space-y-3"><h3 class="font-black text-xl">Xu hướng học tập — tất cả các môn</h3>${info.trends.map(t=>box(t.concern?1:t.strong||t.improving?-1:0,(t.concern?'🟡 ':t.strong?'🌟 ':t.improving?'🌱 ':'')+t.subject+' — '+t.status,[...t.details,t.points.length?t.points.map(p=>`${p.scale && p.scale!==10 ? p.rawValue+'/'+p.scale+' → '+Number(p.value.toFixed(3))+'/10' : p.value} (${p.date})`).join(' → '):'Chưa có điểm',t.stale?'Chưa có kết quả mới trong đợt hiện tại':''].filter(Boolean))).join('')}<p class="text-xs text-slate-500">Xu hướng so với chính học sinh, qua các lần kiểm tra gần nhất. Nếu nhiều bài cùng ngày, dùng điểm thấp nhất của ngày để tránh suy đoán thứ tự. Bài ghi rõ thang điểm riêng được quy về thang 10 để đánh giá; điểm gốc vẫn giữ nguyên. Độ khó các bài có thể khác nhau.</p></section></div>`;
+    const status=info.level===3?'🔴 Cảnh báo đỏ':info.level?'🟡 Nhắc nhở':info.hasData?'🟢 Chưa có cảnh báo':'⚪ Chưa đủ dữ liệu';
+    return `<div class="grid lg:grid-cols-2 gap-5"><section class="space-y-3"><h3 class="font-black text-xl">Cảnh báo cần quan tâm</h3><p class="text-sm text-slate-500">Đợt ${esc(info.period)} · 4 môn ưu tiên</p>${box(info.level || (info.hasData?-1:0),status,[`Đã có ${info.count} bài ở ${info.subjectCount} môn ưu tiên; ${info.lowCount} bài dưới 5 chưa được cải thiện, tính cả các đợt trước.`,...info.details])}<p class="text-xs text-slate-500">1 bài chưa cải thiện: vàng; từ 2 bài: đỏ, cộng qua các đợt. Môn có bài ngày mới hơn đạt từ 5 được gỡ cảnh báo cũ; ngày có cả bài dưới 5 chưa xác nhận cải thiện. Chưa có điểm mới thì giữ cảnh báo. Màu xanh không đồng nghĩa học giỏi.</p>${info.carry.map(c=>box(c.level,'Cảnh báo từ đợt '+c.period,c.details)).join('')}</section><section class="space-y-3"><h3 class="font-black text-xl">Xu hướng học tập — tất cả các môn</h3>${info.trends.map(t=>box(t.concern?1:t.strong||t.improving?-1:0,(t.concern?'🟡 ':t.strong?'🌟 ':t.improving?'🌱 ':'')+t.subject+' — '+t.status,[...t.details,t.points.length?t.points.map(p=>`${p.scale && p.scale!==10 ? p.rawValue+'/'+p.scale+' → '+Number(p.value.toFixed(3))+'/10' : p.value} (${p.date})`).join(' → '):'Chưa có điểm',t.stale?'Chưa có kết quả mới trong đợt hiện tại':''].filter(Boolean))).join('')}<p class="text-xs text-slate-500">Xu hướng so với chính học sinh, qua các lần kiểm tra gần nhất. Nếu nhiều bài cùng ngày, dùng điểm thấp nhất của ngày để tránh suy đoán thứ tự. Bài ghi rõ thang điểm riêng được quy về thang 10 để đánh giá; điểm gốc vẫn giữ nguyên. Độ khó các bài có thể khác nhau.</p></section></div>`;
 }
 
     let trendGroup='concern',trendSubject='',trendQuery='';
